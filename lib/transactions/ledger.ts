@@ -1,39 +1,18 @@
 export type LedgerTransactionType = 'DEBIT' | 'CREDIT';
 
-const INCOME_CATEGORY_NAMES = new Set([
-  'salary',
-  'freelance',
-  'investment',
-  'investments',
-  'gift',
-  'refund',
-  'income',
-  'bonus',
-  'dividend',
-  'interest',
-]);
-
-export function isIncomeCategoryName(category?: string | null): boolean {
-  if (!category?.trim()) return false;
-  return INCOME_CATEGORY_NAMES.has(category.trim().toLowerCase());
-}
-
 export type LedgerTransactionLike = {
   type: LedgerTransactionType | string;
   category?: string;
   categoryType?: LedgerTransactionType | string | null;
 };
 
+// The stored transaction type is the source of truth. Category name/type must never
+// reclassify a row, or totals drift after a user edits Debit <-> Credit.
 export function isLedgerIncomeTransaction(t: LedgerTransactionLike): boolean {
-  const normalizedType = String(t.type).toUpperCase();
-  if (normalizedType === 'CREDIT') return true;
-  if (t.categoryType === 'CREDIT') return true;
-  if (isIncomeCategoryName(t.category)) return true;
-  return false;
+  return String(t.type).toUpperCase() === 'CREDIT';
 }
 
 export function isLedgerExpenseTransaction(t: LedgerTransactionLike): boolean {
-  if (isLedgerIncomeTransaction(t)) return false;
   return String(t.type).toUpperCase() === 'DEBIT';
 }
 

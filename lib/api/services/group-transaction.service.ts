@@ -168,6 +168,25 @@ export class GroupTransactionService {
       } catch (error) {
         throw new HttpError(400, error instanceof Error ? error.message : 'Invalid split configuration');
       }
+    } else if (data.amount !== undefined && data.amount !== Number(existing.amount) && existing.splitMode) {
+      // Amount changed without a new split: re-split with the saved participants so shares match the total.
+      if (existing.splitMode === 'CUSTOM_AMOUNT') {
+        throw new HttpError(400, 'Update the split amounts so they add up to the new total');
+      }
+      try {
+        splits = SplitService.calculate(
+          existing.splitMode,
+          data.amount,
+          existing.splits.map((split) => ({
+            userId: split.userId,
+            included: split.included,
+            sharePercent: split.sharePercent == null ? undefined : Number(split.sharePercent),
+          })),
+          existing.userId,
+        );
+      } catch (error) {
+        throw new HttpError(400, error instanceof Error ? error.message : 'Invalid split configuration');
+      }
     }
 
     const updated = await GroupTransactionRepository.updateWithSplits({

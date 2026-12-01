@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { firstRecurringScheduleMonthYm } from '@/lib/api/services/transaction.service';
 import { isSameCalendarMonth, parseLocalDateInput, parseTransactionCalendarDate } from '@/lib/date';
-import { isLedgerIncomeTransaction } from '@/lib/transactions/ledger';
+import { isLedgerExpenseTransaction, isLedgerIncomeTransaction } from '@/lib/transactions/ledger';
+import { sumPersonalLedgerTotals } from '@/lib/transactions/ledger-totals';
 
 describe('transaction field and dashboard date helpers', () => {
   it('parses YYYY-MM-DD as local calendar date', () => {
@@ -25,13 +26,22 @@ describe('transaction field and dashboard date helpers', () => {
     expect(ym).toBe(2025 * 12 + 10);
   });
 
-  it('counts Salary as income even when legacy rows used DEBIT type', () => {
-    expect(
-      isLedgerIncomeTransaction({ type: 'DEBIT', category: 'Salary', categoryType: 'DEBIT' }),
-    ).toBe(true);
-    expect(isLedgerIncomeTransaction({ type: 'CREDIT', category: 'Refund' })).toBe(true);
-    expect(isLedgerIncomeTransaction({ type: 'DEBIT', category: 'Food', categoryType: 'DEBIT' })).toBe(
-      false,
-    );
+  it('classifies income/expense by the stored type only, never by category', () => {
+    // A Debit "Investments" row (or one edited from Credit to Debit) is an expense.
+    expect(isLedgerIncomeTransaction({ type: 'DEBIT', category: 'Investments', categoryType: 'DEBIT' })).toBe(false);
+    expect(isLedgerExpenseTransaction({ type: 'DEBIT', category: 'Investments' })).toBe(true);
+    expect(isLedgerIncomeTransaction({ type: 'DEBIT', category: 'Salary', categoryType: 'CREDIT' })).toBe(false);
+    // A Credit row in a Debit category (edited Debit -> Credit) is income.
+    expect(isLedgerIncomeTransaction({ type: 'CREDIT', category: 'Food', categoryType: 'DEBIT' })).toBe(true);
+    expect(isLedgerExpenseTransaction({ type: 'CREDIT', category: 'Food', categoryType: 'DEBIT' })).toBe(false);
+  });
+
+  it('sums ledger totals by stored type after Debit/Credit edits', () => {
+    const totals = sumPersonalLedgerTotals([
+      { type: 'DEBIT', amount: 100, category: 'Investments', categoryType: 'DEBIT' },
+      { type: 'CREDIT', amount: '40.50', category: 'Food', categoryType: 'DEBIT' },
+      { type: 'DEBIT', amount: 10, category: 'Salary', categoryType: 'CREDIT' },
+    ]);
+    expect(totals).toEqual({ totalExpenses: 110, totalDeposits: 40.5 });
   });
 });

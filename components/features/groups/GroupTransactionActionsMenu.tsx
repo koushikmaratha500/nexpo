@@ -95,6 +95,7 @@ interface GroupTransactionActionsMenuProps {
   transaction: GroupTransactionItem;
   canModify: boolean;
   onView: (transaction: GroupTransactionItem) => void;
+  onEdit?: (transaction: GroupTransactionItem) => void;
   onDelete: (transactionId: string) => void;
   onConverted?: () => void;
 }
@@ -103,6 +104,7 @@ export function GroupTransactionActionsMenu({
   transaction,
   canModify,
   onView,
+  onEdit,
   onDelete,
   onConverted,
 }: GroupTransactionActionsMenuProps) {
@@ -115,6 +117,9 @@ export function GroupTransactionActionsMenu({
   ];
 
   if (canModify) {
+    if (onEdit) {
+      items.push({ id: 'edit', label: 'Edit', icon: 'edit', onClick: () => onEdit(transaction) });
+    }
     items.push(
       { id: 'convert', label: 'Move to personal', icon: 'person', onClick: () => setConvertOpen(true) },
       {

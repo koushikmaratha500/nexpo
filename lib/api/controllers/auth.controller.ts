@@ -17,6 +17,26 @@ import {
 } from '../dtos/auth.dto';
 import { comparePassword, hashPassword } from '../services/auth.service';
 import { assertValidUsername } from '../utils/username';
+import { MetaRepository } from '../repositories/meta.repository';
+import { DEFAULT_CURRENCY_CODE } from '@/lib/currency/preferredCurrency';
+
+/**
+ * Currency to store on a profile save: an explicit currency wins; otherwise the
+ * selected country's currency; otherwise INR. `undefined` means "leave unchanged".
+ */
+export async function resolveProfileCurrencyId(
+  countryId: string | null | undefined,
+  currencyId: string | null | undefined,
+): Promise<string | undefined> {
+  if (currencyId) return currencyId;
+  if (countryId) {
+    const country = await MetaRepository.findCountryById(countryId);
+    if (country?.currencyId) return country.currencyId;
+  }
+  if (currencyId === undefined && countryId === undefined) return undefined;
+  const inr = await MetaRepository.findCurrencyByCode(DEFAULT_CURRENCY_CODE);
+  return inr?.id;
+}
 
 function serializeCustomerUser(user: {
   username?: string | null;
@@ -195,6 +215,15 @@ export class AuthController extends BaseController {
 
       delete updateData.oldPassword;
       delete updateData.newPassword;
+
+      if (isAdmin) {
+        // Admins have no country/currency columns.
+        delete updateData.countryId;
+        delete updateData.currencyId;
+      } else {
+        updateData.currencyId = await resolveProfileCurrencyId(validated.countryId, validated.currencyId);
+        if (updateData.currencyId === undefined) delete updateData.currencyId;
+      }
 
       if (isAdmin) {
         const updatedAdmin = await AdminRepository.update(userId, updateData);
