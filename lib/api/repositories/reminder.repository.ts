@@ -188,17 +188,14 @@ export class ReminderRepository {
     });
   }
 
+  /** Active reminders due in the window, plus snoozed ones whose snooze ends in it. */
   static async findDueForDispatch(dayStart: Date, dayEnd: Date) {
-    const now = new Date();
-
     return prisma.paymentReminder.findMany({
       where: {
-        status: ReminderStatus.ACTIVE,
-        dueDate: { gte: dayStart, lte: dayEnd },
-        NOT: {
-          status: ReminderStatus.SNOOZED,
-          snoozedUntil: { gt: now },
-        },
+        OR: [
+          { status: ReminderStatus.ACTIVE, dueDate: { gte: dayStart, lte: dayEnd } },
+          { status: ReminderStatus.SNOOZED, snoozedUntil: { gte: dayStart, lte: dayEnd } },
+        ],
       },
       orderBy: { dueDate: 'asc' },
     });
@@ -244,6 +241,10 @@ export class ReminderRepository {
 
   static async update(id: string, data: Prisma.PaymentReminderUncheckedUpdateInput) {
     return prisma.paymentReminder.update({ where: { id }, data });
+  }
+
+  static async findBySourceTransactionId(sourceTransactionId: string) {
+    return prisma.paymentReminder.findUnique({ where: { sourceTransactionId } });
   }
 
   static async softCancel(id: string) {

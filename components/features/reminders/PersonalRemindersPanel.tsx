@@ -14,6 +14,7 @@ interface PersonalReminder {
   amount?: number | null;
   dueDate: string;
   status: string;
+  recurrence?: 'NONE' | 'WEEKLY' | 'MONTHLY';
   channels?: string[];
   notes?: string | null;
 }
@@ -211,6 +212,7 @@ export function PersonalRemindersPanel() {
               <p className="font-label-md text-on-surface-variant">
                 Due {formatDate(reminder.dueDate)}
                 {reminder.amount != null ? ` · ₹${Number(reminder.amount).toFixed(2)}` : ''}
+                {reminder.recurrence === 'MONTHLY' ? ' · Monthly' : reminder.recurrence === 'WEEKLY' ? ' · Weekly' : ''}
                 {reminder.status === 'SNOOZED' ? ' · Snoozed' : ''}
               </p>
               {reminder.channels && reminder.channels.length > 0 && (

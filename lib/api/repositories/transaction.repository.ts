@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { normalizeTransactionDateForStorage } from '@/lib/transactions/transaction-date';
 import { Transaction, Prisma } from '@prisma/client';
 import { AuditAction } from '@prisma/client';
 import {
@@ -404,12 +405,15 @@ export class TransactionRepository {
 
         if (!source) continue;
 
-        // Drop the time component: e.g. 2026-09-14T07:00 -> 2026-09-14T00:00
-        const dueDate = new Date(item.dueDate);
-        dueDate.setHours(0, 0, 0, 0);
+        // Start of the due day in the app timezone (setHours would use the server's UTC day).
+        const dueDate = normalizeTransactionDateForStorage(new Date(item.dueDate));
 
+        // Match the whole day: older rows were stored at UTC midnight instead of IST midnight.
         const existing = await tx.recurringTransactionAction.findFirst({
-          where: { transactionId: source.id, dueDate },
+          where: {
+            transactionId: source.id,
+            dueDate: { gte: dueDate, lt: new Date(dueDate.getTime() + 24 * 60 * 60 * 1000) },
+          },
         });
         if (existing) {
           skipped.push(source.id);

@@ -18,7 +18,8 @@ import {
   type FieldErrors,
 } from 'react-hook-form';
 import { useToast } from '@/hooks/useToast';
-import { dateToInputFormat } from '@/lib/date';
+import { dateToInputFormat, formatDate } from '@/lib/date';
+import { firstRecurringDueDate } from '@/lib/transactions/recurring-schedule';
 import axios from 'axios';
 import {
   DocumentUploader,
@@ -305,6 +306,7 @@ function RecurringToggle({
 }) {
   const isRecurring = watch('isRecurring');
   const recurringDay = watch('recurringDay');
+  const firstDue = firstRecurringDueDate(watch('date'), Number(recurringDay));
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -379,6 +381,18 @@ function RecurringToggle({
               of every month.
             </span>
           </div>
+          <p className="sm:col-span-2 flex items-start gap-2 rounded-lg bg-tertiary-container/20 px-3 py-2 font-label-md text-label-md text-on-surface">
+            <span className="material-symbols-outlined text-base text-tertiary">info</span>
+            <span>
+              Starts from next month: this entry is your payment for this month, so the first one to approve
+              {firstDue ? (
+                <>
+                  {' '}is due on <span className="font-semibold">{formatDate(firstDue)}</span>
+                </>
+              ) : null}
+              . A monthly reminder is set for it too.
+            </span>
+          </p>
         </div>
       )}
       {error && (
