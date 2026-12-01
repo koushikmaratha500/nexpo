@@ -2,6 +2,8 @@ import { TransactionRepository } from '../repositories/transaction.repository';
 import { invalidateUserDashboardCache } from './dashboard-cache.service';
 import { invalidateAdminDashboardCache } from './admin-dashboard-cache.service';
 import { sumPersonalLedgerTotals } from '@/lib/transactions/ledger-totals';
+import { recurringDueKey, resolveRecurringSchedule } from '@/lib/transactions/recurring-schedule';
+import { RecurringReminderService } from './recurring-reminder.service';
 import { MetaResolutionService } from './meta-resolution.service';
 import { PlanService } from './plan.service';
 import { AuditAction, Prisma } from '@prisma/client';
@@ -30,13 +32,6 @@ function normalizeText(value: string | null | undefined): string | null {
   if (value == null) return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
-}
-
-/** First calendar month (inclusive) that may surface a recurring due date. */
-export function firstRecurringScheduleMonthYm(transactionDate: Date): number {
-  const year = transactionDate.getFullYear();
-  const month = transactionDate.getMonth();
-  return year * 12 + month + 1;
 }
 
 export class TransactionService {
@@ -77,6 +72,8 @@ export class TransactionService {
       ipAddress: meta.ip || null,
       userAgent: meta.ua || null,
     });
+
+    if (transaction.isRecurring) await RecurringReminderService.sync(userId, transaction);
 
     await invalidateUserDashboardCache(userId);
     await invalidateAdminDashboardCache();
@@ -186,6 +183,8 @@ export class TransactionService {
       userAgent: meta.ua || null,
     });
 
+    if (original.isRecurring || updated.isRecurring) await RecurringReminderService.sync(userId, updated);
+
     await invalidateUserDashboardCache(userId);
     await invalidateAdminDashboardCache();
     return updated;
@@ -199,6 +198,7 @@ export class TransactionService {
     }
 
     await TransactionRepository.softDelete(id);
+    if (original.isRecurring) await RecurringReminderService.sync(userId, { ...original, status: 'D' });
 
     await TransactionRepository.createAudit({
       transactionId: id,
@@ -215,11 +215,6 @@ export class TransactionService {
 
   /* --------------------------- Recurring support --------------------------- */
 
-  private static monthDayClamped(year: number, month: number, day: number): number {
-    const lastDay = new Date(year, month + 1, 0).getDate();
-    return Math.min(day, lastDay);
-  }
-
   /**
    * Returns the recurring occurrences that are currently pending approval for
    * the user. A recurring transaction surfaces on the single-month window that
@@ -230,45 +225,17 @@ export class TransactionService {
     const recurring = await TransactionRepository.findRecurring(userId);
     if (recurring.length === 0) return [];
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
     const approvedActions = await TransactionRepository.findRecurringActions(userId);
-    const approvedKeys = new Set(
-      approvedActions.map((a) => {
-        const d = a.dueDate;
-        return `${a.transactionId}:${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-      })
-    );
+    const approvedKeys = new Set(approvedActions.map((a) => `${a.transactionId}:${recurringDueKey(a.dueDate)}`));
 
     const pending: Array<Record<string, unknown>> = [];
 
     for (const txn of recurring) {
-      const recurringDay = txn.recurringDay ?? txn.transactionDate.getDate();
-      const firstScheduleYm = firstRecurringScheduleMonthYm(txn.transactionDate);
-      const currentYear = today.getFullYear();
-      const currentMonth = today.getMonth();
-
-      let activeDue: Date | null = null;
-
-      for (let ym = firstScheduleYm; ym <= currentYear * 12 + currentMonth; ym += 1) {
-        const year = Math.floor(ym / 12);
-        const month = ym % 12;
-        const day = TransactionService.monthDayClamped(year, month, recurringDay);
-        const due = new Date(year, month, day);
-        const dayStart = new Date(due);
-        dayStart.setHours(0, 0, 0, 0);
-        const windowOpen = new Date(dayStart.getTime() - 2 * 24 * 60 * 60 * 1000);
-        if (windowOpen.getTime() <= today.getTime()) {
-          activeDue = dayStart;
-        }
-      }
-
+      // Computed in the app timezone so a UTC server doesn't shift the month (it used to show
+      // a new recurring expense in the same month it was added).
+      const { activeDue, recurringDay } = resolveRecurringSchedule(txn.transactionDate, txn.recurringDay);
       if (!activeDue) continue;
-
-      if (approvedKeys.has(`${txn.id}:${activeDue.getFullYear()}-${activeDue.getMonth() + 1}-${activeDue.getDate()}`)) {
-        continue;
-      }
+      if (approvedKeys.has(`${txn.id}:${recurringDueKey(activeDue)}`)) continue;
 
       pending.push({
         transactionId: txn.id,
@@ -281,7 +248,7 @@ export class TransactionService {
         currency: txn.currency?.code || 'INR',
         paymentType: txn.paymentType?.name || null,
         notes: txn.notes || null,
-        recurringDay: txn.recurringDay ?? txn.transactionDate.getDate(),
+        recurringDay,
       });
     }
 

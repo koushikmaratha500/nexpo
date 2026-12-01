@@ -1,4 +1,4 @@
-import { ReminderRecurrence } from '@prisma/client';
+import { ReminderRecurrence, ReminderStatus } from '@prisma/client';
 import { ReminderRepository } from '../repositories/reminder.repository';
 import { NotificationService } from './notification.service';
 
@@ -49,12 +49,19 @@ export class ReminderDispatchService {
       summary.skipped += result.skipped;
       summary.items.push({ reminderId: reminder.id, ...result });
 
-      if (reminder.recurrence !== ReminderRecurrence.NONE) {
-        await ReminderRepository.update(reminder.id, {
-          dueDate: advanceDueDate(reminder.dueDate, reminder.recurrence),
-        });
+      const update: { status?: ReminderStatus; snoozedUntil?: null; dueDate?: Date } = {};
+      if (reminder.status === ReminderStatus.SNOOZED) {
+        // Snooze is over once it has fired; without this a snoozed reminder never fires again.
+        update.status = ReminderStatus.ACTIVE;
+        update.snoozedUntil = null;
+      }
+      if (reminder.recurrence !== ReminderRecurrence.NONE && reminder.dueDate <= dayEnd) {
+        let next = advanceDueDate(reminder.dueDate, reminder.recurrence);
+        while (next <= dayEnd) next = advanceDueDate(next, reminder.recurrence);
+        update.dueDate = next;
         summary.recurringAdvanced += 1;
       }
+      if (Object.keys(update).length > 0) await ReminderRepository.update(reminder.id, update);
     }
 
     return summary;

@@ -824,6 +824,8 @@ model PaymentReminder {
   status          ReminderStatus     @default(ACTIVE)
   snoozedUntil    DateTime?
   notes           String?
+  /// Recurring personal transaction this reminder was created for (kept in sync with it).
+  sourceTransactionId String?       @unique
   createdAt       DateTime           @default(now())
   updatedAt       DateTime           @updatedAt
 

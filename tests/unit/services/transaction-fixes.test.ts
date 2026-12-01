@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { firstRecurringScheduleMonthYm } from '@/lib/api/services/transaction.service';
+import { recurringDueKey, resolveRecurringSchedule } from '@/lib/transactions/recurring-schedule';
+import { normalizeTransactionDateForStorage } from '@/lib/transactions/transaction-date';
 import { isSameCalendarMonth, parseLocalDateInput, parseTransactionCalendarDate } from '@/lib/date';
 import { isLedgerExpenseTransaction, isLedgerIncomeTransaction } from '@/lib/transactions/ledger';
 import { sumPersonalLedgerTotals } from '@/lib/transactions/ledger-totals';
@@ -21,9 +22,9 @@ describe('transaction field and dashboard date helpers', () => {
   });
 
   it('schedules recurring from the month after the template transaction month', () => {
-    const oct = new Date(2025, 9, 28);
-    const ym = firstRecurringScheduleMonthYm(oct);
-    expect(ym).toBe(2025 * 12 + 10);
+    const oct28 = normalizeTransactionDateForStorage('2025-10-28');
+    const { nextDue } = resolveRecurringSchedule(oct28, null, oct28);
+    expect(recurringDueKey(nextDue)).toBe('2025-11-28');
   });
 
   it('classifies income/expense by the stored type only, never by category', () => {

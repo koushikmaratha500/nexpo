@@ -34,7 +34,8 @@ async function getInsights(userId: string, cacheKey: string): Promise<InsightsPa
         generatedFor: new Date().toISOString().slice(0, 10),
       };
       try {
-        await kv.set(cacheKey, payload, { ex: CACHE_TTL_SECONDS });
+        // An empty result (e.g. no transactions yet this morning) must not pin the card empty all day.
+        if (insights.length > 0) await kv.set(cacheKey, payload, { ex: CACHE_TTL_SECONDS });
       } catch {
         // Cache unavailable — the response still stands.
       }

@@ -48,12 +48,15 @@ export function NotificationPreferencesCard() {
     if (!prefs) return;
     setIsSaving(true);
     try {
+      // Skip channels the admin has switched off: the user can't change them here, and the
+      // API rejects enabling them, which used to fail every save while email/Resend was off.
+      const policy = prefs.adminPolicy;
       const response = await axios.patch('/api/user/notification-preferences', {
-        inAppEnabled: prefs.inAppEnabled,
-        emailEnabled: prefs.emailEnabled,
-        pushEnabled: prefs.pushEnabled,
+        ...(policy.inAppEnabled === false ? {} : { inAppEnabled: prefs.inAppEnabled }),
+        ...(policy.emailEnabled === false ? {} : { emailEnabled: prefs.emailEnabled }),
+        ...(policy.pushEnabled === false ? {} : { pushEnabled: prefs.pushEnabled }),
         groupActivity: prefs.groupActivity,
-        monthlyDigestEnabled: prefs.monthlyDigestEnabled,
+        ...(policy.emailEnabled === false ? {} : { monthlyDigestEnabled: prefs.monthlyDigestEnabled }),
       });
       setPrefs(response.data);
       addToast('Notification preferences saved.', 'success');
