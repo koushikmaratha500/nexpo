@@ -14,6 +14,28 @@ import { MobilePushTokenRepository } from '../repositories/mobile-push-token.rep
 import { EmailService } from './email.service';
 import type { UpdateNotificationPreferencesDto } from '../dtos/notification.dto';
 import { formatDate } from '@/lib/date';
+import { recurringDueKey } from '@/lib/transactions/recurring-schedule';
+
+/** Window that counts as "already notified" for a reminder: one daily dispatch run. */
+const DELIVERY_DEDUPE_WINDOW_MS = 20 * 60 * 60 * 1000;
+
+/**
+ * Notification copy for a dispatched reminder, by its due day in the app timezone:
+ * due today, overdue (e.g. a snooze that ended after the due date) or upcoming (snooze ended early).
+ */
+export function buildReminderDueMessage(
+  title: string,
+  amount: number | null,
+  dueDate: Date,
+  now: Date = new Date(),
+): { title: string; body: string } {
+  const dueDay = recurringDueKey(dueDate);
+  const today = recurringDueKey(now);
+  const suffix = amount ? ` · ₹${amount.toFixed(2)}` : '';
+  if (dueDay === today) return { title: 'Reminder due today', body: `${title} is due today${suffix}` };
+  if (dueDay < today) return { title: 'Reminder overdue', body: `${title} was due on ${dueDay}${suffix}` };
+  return { title: 'Upcoming reminder', body: `${title} is due on ${dueDay}${suffix}` };
+}
 
 type DeliveryChannel = 'IN_APP' | 'EMAIL' | 'PUSH';
 
@@ -323,9 +345,9 @@ export class NotificationService {
   static async dispatchDueReminder(reminder: PaymentReminder) {
     const targetUserIds = await this.resolveReminderTargets(reminder);
     const amount = reminder.amount != null ? Number(reminder.amount) : null;
-    const body = amount
-      ? `${reminder.title} is due today · ₹${amount.toFixed(2)}`
-      : `${reminder.title} is due today`;
+    const { title: notificationTitle, body } = buildReminderDueMessage(reminder.title, amount, reminder.dueDate);
+    // Dedupe per daily run, not forever: a monthly reminder (or one snoozed after it fired) must fire again.
+    const since = new Date(Date.now() - DELIVERY_DEDUPE_WINDOW_MS);
 
     const summary = { inApp: 0, email: 0, push: 0, skipped: 0 };
 
@@ -343,12 +365,13 @@ export class NotificationService {
           channel: NotificationChannel.IN_APP,
           userId,
           statuses: ['SENT'],
+          since,
         });
         if (!alreadySent) {
           await NotificationRepository.createInApp({
             userId,
             type: reminder.groupId ? 'GROUP_REMINDER_DUE' : 'REMINDER_DUE',
-            title: 'Reminder due today',
+            title: notificationTitle,
             body,
             payload: {
               reminderId: reminder.id,
@@ -373,6 +396,7 @@ export class NotificationService {
           channel: NotificationChannel.EMAIL,
           userId,
           statuses: ['SENT', 'SKIPPED'],
+          since,
         });
         if (!alreadySent) {
           if (prefs.email) {
@@ -417,12 +441,13 @@ export class NotificationService {
           channel: NotificationChannel.PUSH,
           userId,
           statuses: ['SENT', 'SKIPPED'],
+          since,
         });
         if (!alreadySent) {
           const pushResult = await this.sendPushToUsers(
             [userId],
             {
-              title: 'Reminder due today',
+              title: notificationTitle,
               body,
               data: {
                 reminderId: reminder.id,

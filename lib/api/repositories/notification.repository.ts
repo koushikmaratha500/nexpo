@@ -76,6 +76,8 @@ export class NotificationRepository {
     channel: NotificationChannel;
     userId?: string;
     statuses?: string[];
+    /** Only count deliveries at or after this instant (recurring reminders fire again later). */
+    since?: Date;
   }) {
     const count = await prisma.notificationDelivery.count({
       where: {
@@ -83,6 +85,7 @@ export class NotificationRepository {
         channel: params.channel,
         ...(params.userId ? { userId: params.userId } : {}),
         ...(params.statuses?.length ? { status: { in: params.statuses } } : {}),
+        ...(params.since ? { sentAt: { gte: params.since } } : {}),
       },
     });
     return count > 0;
