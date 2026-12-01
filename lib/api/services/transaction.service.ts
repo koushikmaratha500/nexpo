@@ -3,8 +3,6 @@ import { invalidateUserDashboardCache } from './dashboard-cache.service';
 import { invalidateAdminDashboardCache } from './admin-dashboard-cache.service';
 import { sumPersonalLedgerTotals } from '@/lib/transactions/ledger-totals';
 import { MetaResolutionService } from './meta-resolution.service';
-import { MetaRepository } from '../repositories/meta.repository';
-import { isIncomeCategoryName } from '@/lib/transactions/ledger';
 import { PlanService } from './plan.service';
 import { AuditAction, Prisma } from '@prisma/client';
 import { createTransactionSchema } from '../dtos/transaction.dto';
@@ -34,15 +32,6 @@ function normalizeText(value: string | null | undefined): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function resolveLedgerType(
-  requested: 'DEBIT' | 'CREDIT',
-  category: { type?: 'DEBIT' | 'CREDIT'; name: string } | null,
-): 'DEBIT' | 'CREDIT' {
-  if (isIncomeCategoryName(category?.name)) return 'CREDIT';
-  if (category?.type === 'CREDIT' || category?.type === 'DEBIT') return category.type;
-  return requested;
-}
-
 /** First calendar month (inclusive) that may surface a recurring due date. */
 export function firstRecurringScheduleMonthYm(transactionDate: Date): number {
   const year = transactionDate.getFullYear();
@@ -54,17 +43,14 @@ export class TransactionService {
   static async createTransaction(userId: string, data: TransactionData, meta: TransactionMeta = {}) {
     await PlanService.assertCanCreatePersonalTransactions(userId, 1);
     const resolved = await MetaResolutionService.resolveForTransaction(data);
-    const categoryRecord = resolved.categoryId
-      ? await MetaRepository.findCategoryById(resolved.categoryId)
-      : null;
-    const resolvedType = resolveLedgerType(data.type, categoryRecord);
 
     const title = normalizeText(data.title) || normalizeText(data.merchant) || 'Transaction';
     const merchant = normalizeText(data.merchant);
 
     const transaction = await TransactionRepository.create({
       userId,
-      type: resolvedType,
+      // The user's Debit/Credit choice wins; the category never overrides it.
+      type: data.type,
       categoryId: resolved.categoryId,
       currencyId: resolved.currencyId,
       paymentTypeId: resolved.paymentTypeId,
@@ -157,18 +143,9 @@ export class TransactionService {
       ...data,
       type: data.type ?? original.type,
     });
-    const categoryRecord = resolved.categoryId
-      ? await MetaRepository.findCategoryById(resolved.categoryId)
-      : null;
-    const requestedType = (data.type ?? original.type) as 'DEBIT' | 'CREDIT';
-    const resolvedType =
-      data.type !== undefined
-        ? requestedType
-        : resolveLedgerType(requestedType, categoryRecord);
-
     const updatePayload: Prisma.TransactionUncheckedUpdateInput = {};
 
-    if (data.type !== undefined || categoryRecord?.type) updatePayload.type = resolvedType;
+    if (data.type !== undefined) updatePayload.type = data.type;
     if (data.amount !== undefined) updatePayload.amount = data.amount;
     if (data.transactionDate !== undefined) updatePayload.transactionDate = data.transactionDate;
     if (data.notes !== undefined) updatePayload.notes = data.notes;

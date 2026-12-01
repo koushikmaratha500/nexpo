@@ -17,6 +17,7 @@ import { shouldShowUpgradeCta } from '@/lib/billing/planUi';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { trackBilling } from '@/lib/analytics/track';
+import { DEFAULT_CURRENCY_CODE } from '@/lib/currency/preferredCurrency';
 
 interface CountryOption {
   id: string;
@@ -96,7 +97,14 @@ export default function CustomerSettingsPage() {
         if (profile.lastName !== undefined) setLastName(profile.lastName || '');
         if (profile.username) setUsername(profile.username);
         if (profile.countryId) setCountryId(profile.countryId);
-        if (profile.currencyId) setCurrencyId(profile.currencyId);
+        const loadedCountries: CountryOption[] = metaRes.data.countries || [];
+        const loadedCurrencies: CurrencyOption[] = metaRes.data.currencies || [];
+        // No currency saved yet: preselect the country's currency, else INR.
+        const nextCurrencyId =
+          profile.currencyId ||
+          loadedCountries.find((c) => c.id === profile.countryId)?.currencyId ||
+          loadedCurrencies.find((c) => c.code === DEFAULT_CURRENCY_CODE)?.id;
+        if (nextCurrencyId) setCurrencyId(nextCurrencyId);
         const imageUrl = profile.profileImageUrl || profile.avatar;
         if (imageUrl) {
           setAvatar(imageUrl);
@@ -178,9 +186,10 @@ export default function CustomerSettingsPage() {
           lastName,
           avatar: imageUrl || undefined,
           profileImageUrl: imageUrl || null,
-          countryId,
-          currencyId,
+          countryId: response.data.countryId ?? countryId,
+          currencyId: response.data.currencyId ?? currencyId,
         });
+        if (response.data.currencyId) setCurrencyId(response.data.currencyId);
         if (imageUrl) setAvatar(imageUrl);
         addToast('Profile details updated successfully!', 'success');
       }

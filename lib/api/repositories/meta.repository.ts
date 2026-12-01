@@ -69,6 +69,14 @@ export class MetaRepository {
     });
   }
 
+  static async findCountryById(id: string) {
+    return prisma.country.findUnique({ where: { id } });
+  }
+
+  static async findCurrencyByCode(code: string) {
+    return prisma.currency.findFirst({ where: { code: { equals: code, mode: 'insensitive' } } });
+  }
+
   static async findCategoryById(id: string) {
     return prisma.category.findFirst({
       where: { id, status: 'A' },

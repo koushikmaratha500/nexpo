@@ -12,7 +12,7 @@ import {
   GroupTransactionActionsMenu,
   GroupTransactionDetailModal,
 } from './GroupTransactionActionsMenu';
-import { formatDate } from '@/lib/date';
+import { dateToInputFormat, formatDate } from '@/lib/date';
 
 export function formatGroupAmount(amount: number, symbol = '₹'): string {
   return `${symbol}${amount.toFixed(2)}`;
@@ -158,6 +158,8 @@ export interface GroupTransactionItem {
     firstName: string;
   } | null;
   currency?: { code: string; symbol: string } | null;
+  category?: { name: string } | null;
+  notes?: string | null;
   splits?: GroupTransactionSplit[];
 }
 
@@ -167,6 +169,7 @@ interface GroupTransactionListProps {
   myRole: 'ADMIN' | 'MEMBER';
   currentUserId?: string;
   currencySymbol?: string;
+  onEdit?: (transaction: GroupTransactionItem) => void;
   onDelete: (transactionId: string) => Promise<void>;
   onConverted?: () => void;
 }
@@ -189,6 +192,7 @@ export function GroupTransactionList({
   myRole,
   currentUserId,
   currencySymbol = '₹',
+  onEdit,
   onDelete,
   onConverted,
 }: GroupTransactionListProps) {
@@ -243,6 +247,7 @@ export function GroupTransactionList({
                     transaction={txn}
                     canModify={canModify}
                     onView={setViewingTransaction}
+                    onEdit={onEdit}
                     onDelete={handleDelete}
                     onConverted={onConverted}
                   />
@@ -295,6 +300,9 @@ interface GroupTransactionFormProps {
   currentUserId?: string;
   currencySymbol?: string;
   onCreated: () => Promise<void>;
+  /** When set, the form edits this expense (render with `key={editing.id}` to reset). */
+  editing?: GroupTransactionItem | null;
+  onCancelEdit?: () => void;
 }
 
 export function GroupTransactionForm({
@@ -303,21 +311,29 @@ export function GroupTransactionForm({
   currentUserId,
   currencySymbol = '₹',
   onCreated,
+  editing = null,
+  onCancelEdit,
 }: GroupTransactionFormProps) {
-  const [title, setTitle] = useState('');
-  const [amount, setAmount] = useState('');
-  const [transactionDate, setTransactionDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [category, setCategory] = useState('Food');
+  const [title, setTitle] = useState(() => editing?.title ?? '');
+  const [amount, setAmount] = useState(() => (editing ? String(editing.amount) : ''));
+  // Local calendar date; toISOString() would give yesterday before 05:30 IST.
+  const [transactionDate, setTransactionDate] = useState(() =>
+    dateToInputFormat(editing ? new Date(editing.transactionDate) : new Date()),
+  );
+  const [category, setCategory] = useState(() => editing?.category?.name ?? 'Food');
   const [paymentType] = useState('UPI');
-  const [notes, setNotes] = useState('');
-  const [mode, setMode] = useState<SplitMode>('EQUAL_INCLUDED');
+  const [notes, setNotes] = useState(() => editing?.notes ?? '');
+  const [mode, setMode] = useState<SplitMode>(() => editing?.splitMode ?? 'EQUAL_INCLUDED');
   const [participants, setParticipants] = useState<SplitParticipantState[]>(() =>
-    members.map((member) => ({
-      userId: member.userId,
-      included: true,
-      shareAmount: '',
-      sharePercent: '',
-    })),
+    members.map((member) => {
+      const split = editing?.splits?.find((row) => row.userId === member.userId);
+      return {
+        userId: member.userId,
+        included: split ? split.included : !editing,
+        shareAmount: split?.shareAmount != null ? String(split.shareAmount) : '',
+        sharePercent: split?.sharePercent != null ? String(split.sharePercent) : '',
+      };
+    }),
   );
   const [errorMsg, setErrorMsg] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -396,7 +412,11 @@ export function GroupTransactionForm({
         },
       };
 
-      await axios.post(`/api/user/groups/${groupId}/transaction`, payload);
+      if (editing) {
+        await axios.patch(`/api/user/groups/${groupId}/transaction/${editing.id}`, payload);
+      } else {
+        await axios.post(`/api/user/groups/${groupId}/transaction`, payload);
+      }
 
       setTitle('');
       setAmount('');
@@ -408,7 +428,9 @@ export function GroupTransactionForm({
           ? String(err.response.data.error)
           : err instanceof Error
             ? err.message
-            : 'Failed to create group expense';
+            : editing
+              ? 'Failed to update group expense'
+              : 'Failed to create group expense';
       setErrorMsg(msg);
     } finally {
       setIsSubmitting(false);
@@ -418,7 +440,9 @@ export function GroupTransactionForm({
   return (
     <Card className="bg-surface-container-lowest flex flex-col gap-4" glass={false}>
       <div>
-        <h3 className="font-title-md text-title-md font-bold text-primary">Add group expense</h3>
+        <h3 className="font-title-md text-title-md font-bold text-primary">
+          {editing ? 'Edit group expense' : 'Add group expense'}
+        </h3>
         <p className="font-body-md text-on-surface-variant mt-1">
           You are recorded as the payer. Split the total across included members.
         </p>
@@ -562,9 +586,16 @@ export function GroupTransactionForm({
 
         {errorMsg && <p className="text-error font-body-md">{errorMsg}</p>}
 
-        <Button type="submit" disabled={isSubmitting}>
-          {isSubmitting ? 'Saving...' : 'Add expense'}
-        </Button>
+        <div className="flex gap-3">
+          <Button type="submit" disabled={isSubmitting}>
+            {isSubmitting ? 'Saving...' : editing ? 'Save changes' : 'Add expense'}
+          </Button>
+          {editing && onCancelEdit ? (
+            <Button type="button" variant="secondary" onClick={onCancelEdit} disabled={isSubmitting}>
+              Cancel
+            </Button>
+          ) : null}
+        </div>
       </form>
     </Card>
   );

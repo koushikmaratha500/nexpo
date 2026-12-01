@@ -40,6 +40,7 @@ export default function CustomerGroupDetailPage() {
 
   const [group, setGroup] = useState<GroupDetail | null>(null);
   const [transactions, setTransactions] = useState<GroupTransactionItem[]>([]);
+  const [editingTransaction, setEditingTransaction] = useState<GroupTransactionItem | null>(null);
   const [balances, setBalances] = useState<{
     members: GroupBalanceMember[];
     currencyCode: string;
@@ -108,18 +109,16 @@ export default function CustomerGroupDetailPage() {
     }
   }, [addToast, groupId]);
 
+  // Loaders set loading flags; start them from a microtask so no setState runs synchronously in the effect.
   useEffect(() => {
-    loadGroup();
-    loadBalances();
+    void Promise.resolve().then(() => Promise.all([loadGroup(), loadBalances()]));
   }, [loadGroup, loadBalances]);
 
   useEffect(() => {
-    if (activeTab === 'transactions') {
-      loadTransactions();
-    }
-    if (activeTab === 'balances') {
-      loadBalances();
-    }
+    void Promise.resolve().then(() => {
+      if (activeTab === 'transactions') return loadTransactions();
+      if (activeTab === 'balances') return loadBalances();
+    });
   }, [activeTab, loadTransactions, loadBalances]);
 
   const handleInvite = async (payload: { username?: string; email?: string; phone?: string }) => {
@@ -193,8 +192,14 @@ export default function CustomerGroupDetailPage() {
   };
 
   const handleTransactionCreated = async () => {
-    addToast('Group expense added.', 'success');
+    addToast(editingTransaction ? 'Group expense updated.' : 'Group expense added.', 'success');
+    setEditingTransaction(null);
     await Promise.all([loadTransactions(), loadBalances()]);
+  };
+
+  const handleEditTransaction = (txn: GroupTransactionItem) => {
+    setEditingTransaction(txn);
+    document.getElementById('group-expense-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   if (isLoading) {
@@ -328,18 +333,24 @@ export default function CustomerGroupDetailPage() {
               myRole={group.myRole}
               currentUserId={currentUserId}
               currencySymbol={currencySymbol}
+              onEdit={handleEditTransaction}
               onDelete={handleDeleteTransaction}
               onConverted={loadTransactions}
             />
           )}
 
-          <GroupTransactionForm
-            groupId={groupId}
-            members={group.members}
-            currentUserId={currentUserId}
-            currencySymbol={currencySymbol}
-            onCreated={handleTransactionCreated}
-          />
+          <div id="group-expense-form">
+            <GroupTransactionForm
+              key={editingTransaction?.id ?? 'new'}
+              groupId={groupId}
+              members={group.members}
+              currentUserId={currentUserId}
+              currencySymbol={currencySymbol}
+              onCreated={handleTransactionCreated}
+              editing={editingTransaction}
+              onCancelEdit={() => setEditingTransaction(null)}
+            />
+          </div>
         </div>
       )}
 
