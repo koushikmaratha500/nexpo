@@ -212,15 +212,12 @@ export class TransactionRepository {
     });
   }
 
-  static async findLedgerRowsForWhere(where: Prisma.TransactionWhereInput) {
-    return prisma.transaction.findMany({
-      where,
-      select: {
-        amount: true,
-        type: true,
-        category: { select: { name: true, type: true } },
-      },
-    });
+  /** Debit/Credit sums for a list filter, computed in the DB (the ledger classifies by type only). */
+  static async sumByTypeForWhere(where: Prisma.TransactionWhereInput) {
+    const rows = await prisma.transaction.groupBy({ by: ['type'], where, _sum: { amount: true } });
+    const sum = (type: 'DEBIT' | 'CREDIT') =>
+      Number(rows.find((row) => row.type === type)?._sum.amount ?? 0);
+    return { totalDebit: sum('DEBIT'), totalCredit: sum('CREDIT') };
   }
 
   /** Personal ledger rows in a calendar date range (single query for dashboard/report slices). */
@@ -314,6 +311,17 @@ export class TransactionRepository {
     return [...debits, ...credits]
       .sort((a, b) => b.transactionDate.getTime() - a.transactionDate.getTime())
       .slice(0, limit);
+  }
+
+  static async findByClientRequestId(userId: string, clientRequestId: string) {
+    return prisma.transaction.findUnique({
+      where: { userId_clientRequestId: { userId, clientRequestId } },
+      include: { category: true, currency: true, paymentType: true, budgetDepositType: true, budgetType: true },
+    });
+  }
+
+  static isUniqueViolation(error: unknown) {
+    return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
   }
 
   static async create(data: Prisma.TransactionUncheckedCreateInput): Promise<Transaction> {

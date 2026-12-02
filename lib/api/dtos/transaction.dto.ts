@@ -71,6 +71,8 @@ const transactionBaseObject = z.object({
   documentMimeType: z.string().optional().nullable(),
   documentSize: z.number().optional().nullable(),
   isRecurring: z.boolean().default(false),
+  // Idempotency key from the client: a retried create with the same key returns the first row.
+  clientRequestId: z.string().trim().min(8).max(64).optional().nullable(),
   recurringDay: z.number().int('Recurring day must be a whole number').min(1, 'Recurring day must be between 1 and 31').max(31, 'Recurring day must be between 1 and 31').optional().nullable(),
 });
 

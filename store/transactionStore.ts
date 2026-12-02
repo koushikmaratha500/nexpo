@@ -136,7 +136,11 @@ interface TransactionState {
   recurringLoading: boolean;
   recurringError: string | null;
   fetchTransactions: (filters?: { type?: 'DEBIT' | 'CREDIT'; categoryId?: string; category?: string; startDate?: string; endDate?: string }) => Promise<void>;
-  addTransaction: (txn: Omit<Transaction, 'id' | 'submittedBy' | 'status'>, file?: File | null) => Promise<void>;
+  addTransaction: (
+    txn: Omit<Transaction, 'id' | 'submittedBy' | 'status'>,
+    file?: File | null,
+    clientRequestId?: string,
+  ) => Promise<void>;
   updateTransaction: (id: string, txn: Partial<Transaction>, file?: File | null) => Promise<void>;
   deleteTransaction: (id: string) => Promise<void>;
   fetchRecurring: () => Promise<void>;
@@ -166,7 +170,7 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
     }
   },
 
-  addTransaction: async (txnData, file?: File | null) => {
+  addTransaction: async (txnData, file?: File | null, clientRequestId?: string) => {
     set({ isLoading: true, error: null });
     try {
       const formData = new FormData();
@@ -177,6 +181,9 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
         currency: txnData.currency || 'INR',
       });
 
+      // Same key on a retry, so the server keeps one row however many times this lands.
+      if (clientRequestId) formData.append('clientRequestId', clientRequestId);
+
       if (file) {
         formData.append('file', file);
       }
@@ -185,8 +192,8 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
         headers: { 'Content-Type': 'multipart/form-data' },
       });
 
+      // The page reloads its own visible page; refetching every row here only made saves slow.
       set({ isLoading: false });
-      await get().fetchTransactions();
       await get().fetchRecurring();
     } catch (err: unknown) {
       const message = getClientApiErrorMessage(err, 'Failed to add transaction');
@@ -215,7 +222,6 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
       });
 
       set({ isLoading: false });
-      await get().fetchTransactions();
       await get().fetchRecurring();
     } catch (err: unknown) {
       const message = getClientApiErrorMessage(err, 'Failed to update transaction');
@@ -229,7 +235,6 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
     try {
       await axios.delete(`/api/user/transaction/${id}`);
       set({ isLoading: false });
-      await get().fetchTransactions();
       await get().fetchRecurring();
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to delete transaction';
@@ -258,7 +263,6 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
       const { approved = 0, skipped = 0 } = response.data || {};
       set({ recurringLoading: false, recurringError: null });
       await get().fetchRecurring();
-      await get().fetchTransactions();
       return { approved, skipped };
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to approve recurring transactions';
