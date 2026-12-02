@@ -1,7 +1,6 @@
 import { TransactionRepository } from '../repositories/transaction.repository';
 import { invalidateUserDashboardCache } from './dashboard-cache.service';
 import { invalidateAdminDashboardCache } from './admin-dashboard-cache.service';
-import { sumPersonalLedgerTotals } from '@/lib/transactions/ledger-totals';
 import { recurringDueKey, resolveRecurringSchedule } from '@/lib/transactions/recurring-schedule';
 import { RecurringReminderService } from './recurring-reminder.service';
 import { MetaResolutionService } from './meta-resolution.service';
@@ -36,34 +35,52 @@ function normalizeText(value: string | null | undefined): string | null {
 
 export class TransactionService {
   static async createTransaction(userId: string, data: TransactionData, meta: TransactionMeta = {}) {
+    // A retry of a create that already landed (slow network, double tap) returns that row instead of a copy.
+    const clientRequestId = data.clientRequestId || null;
+    if (clientRequestId) {
+      const existing = await TransactionRepository.findByClientRequestId(userId, clientRequestId);
+      if (existing) return existing;
+    }
+
     await PlanService.assertCanCreatePersonalTransactions(userId, 1);
     const resolved = await MetaResolutionService.resolveForTransaction(data);
 
     const title = normalizeText(data.title) || normalizeText(data.merchant) || 'Transaction';
     const merchant = normalizeText(data.merchant);
 
-    const transaction = await TransactionRepository.create({
-      userId,
-      // The user's Debit/Credit choice wins; the category never overrides it.
-      type: data.type,
-      categoryId: resolved.categoryId,
-      currencyId: resolved.currencyId,
-      paymentTypeId: resolved.paymentTypeId,
-      budgetDepositTypeId: resolved.budgetDepositTypeId,
-      budgetTypeId: resolved.budgetTypeId,
-      title,
-      description: data.description ?? merchant,
-      amount: data.amount,
-      transactionDate: data.transactionDate || data.expenseDate || data.date,
-      notes: data.notes || null,
-      documentUrl: data.documentUrl || data.receiptUrl || null,
-      documentFileName: data.documentFileName || data.receiptFileName || null,
-      documentMimeType: data.documentMimeType || data.receiptMimeType || null,
-      documentSize: data.documentSize || data.receiptSize || null,
-      merchant,
-      isRecurring: data.isRecurring ?? false,
-      recurringDay: data.isRecurring ? data.recurringDay ?? null : null,
-    });
+    let transaction;
+    try {
+      transaction = await TransactionRepository.create({
+        userId,
+        clientRequestId,
+        // The user's Debit/Credit choice wins; the category never overrides it.
+        type: data.type,
+        categoryId: resolved.categoryId,
+        currencyId: resolved.currencyId,
+        paymentTypeId: resolved.paymentTypeId,
+        budgetDepositTypeId: resolved.budgetDepositTypeId,
+        budgetTypeId: resolved.budgetTypeId,
+        title,
+        description: data.description ?? merchant,
+        amount: data.amount,
+        transactionDate: data.transactionDate || data.expenseDate || data.date,
+        notes: data.notes || null,
+        documentUrl: data.documentUrl || data.receiptUrl || null,
+        documentFileName: data.documentFileName || data.receiptFileName || null,
+        documentMimeType: data.documentMimeType || data.receiptMimeType || null,
+        documentSize: data.documentSize || data.receiptSize || null,
+        merchant,
+        isRecurring: data.isRecurring ?? false,
+        recurringDay: data.isRecurring ? data.recurringDay ?? null : null,
+      });
+    } catch (error) {
+      // Two copies of the same request raced: the other one won, so return its row.
+      if (clientRequestId && TransactionRepository.isUniqueViolation(error)) {
+        const existing = await TransactionRepository.findByClientRequestId(userId, clientRequestId);
+        if (existing) return existing;
+      }
+      throw error;
+    }
 
     await TransactionRepository.createAudit({
       transactionId: transaction.id,
@@ -98,27 +115,15 @@ export class TransactionService {
     pageSize?: number;
     includeTotals?: boolean;
   }) {
-    const result = await TransactionRepository.findAll(params);
     if (!params.includeTotals) {
-      return result;
+      return TransactionRepository.findAll(params);
     }
 
-    const where = TransactionRepository.buildListWhere(params);
-    const ledgerRows = await TransactionRepository.findLedgerRowsForWhere(where);
-    const totals = sumPersonalLedgerTotals(
-      ledgerRows.map((row) => ({
-        type: row.type,
-        amount: row.amount,
-        category: row.category?.name ?? null,
-        categoryType: row.category?.type ?? null,
-      })),
-    );
-
-    return {
-      ...result,
-      totalDebit: totals.totalExpenses,
-      totalCredit: totals.totalDeposits,
-    };
+    const [result, totals] = await Promise.all([
+      TransactionRepository.findAll(params),
+      TransactionRepository.sumByTypeForWhere(TransactionRepository.buildListWhere(params)),
+    ]);
+    return { ...result, ...totals };
   }
 
   static async getTransactionById(id: string, userId?: string) {

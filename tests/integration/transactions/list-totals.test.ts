@@ -8,24 +8,14 @@ vi.mock('@/lib/api/repositories/transaction.repository', () => ({
   TransactionRepository: {
     findAll: vi.fn(),
     buildListWhere: vi.fn(),
-    findLedgerRowsForWhere: vi.fn(),
+    sumByTypeForWhere: vi.fn(),
     serializeItems: vi.fn((items: unknown[]) => items),
   },
 }));
 
 const mockedFindAll = vi.mocked(TransactionRepository.findAll);
 const mockedBuildListWhere = vi.mocked(TransactionRepository.buildListWhere);
-const mockedFindLedgerRows = vi.mocked(TransactionRepository.findLedgerRowsForWhere);
-
-const ledgerRow = (
-  type: 'DEBIT' | 'CREDIT',
-  amount: number,
-  category?: { name: string; type: 'DEBIT' | 'CREDIT' },
-) => ({
-  type,
-  amount,
-  category: category ?? (type === 'CREDIT' ? { name: 'Salary', type: 'CREDIT' as const } : { name: 'Food', type: 'DEBIT' as const }),
-});
+const mockedSumByType = vi.mocked(TransactionRepository.sumByTypeForWhere);
 
 describe('Transaction list totals (integration)', () => {
   beforeEach(() => {
@@ -39,13 +29,7 @@ describe('Transaction list totals (integration)', () => {
       total: 5,
     } as never);
 
-    mockedFindLedgerRows.mockResolvedValue([
-      ledgerRow('DEBIT', 100),
-      ledgerRow('DEBIT', 50),
-      ledgerRow('DEBIT', 25),
-      ledgerRow('CREDIT', 1000),
-      ledgerRow('CREDIT', 500),
-    ] as never);
+    mockedSumByType.mockResolvedValue({ totalDebit: 175, totalCredit: 1500 });
 
     const result = await TransactionService.getTransactions({
       userId: 'user-1',
@@ -59,7 +43,7 @@ describe('Transaction list totals (integration)', () => {
     expect(result.total).toBe(5);
     expect(result.totalDebit).toBe(175);
     expect(result.totalCredit).toBe(1500);
-    expect(mockedFindLedgerRows).toHaveBeenCalledTimes(1);
+    expect(mockedSumByType).toHaveBeenCalledTimes(1);
   });
 
   it('omits aggregate fields when includeTotals is false', async () => {
@@ -74,7 +58,7 @@ describe('Transaction list totals (integration)', () => {
     });
 
     expect(result).not.toHaveProperty('totalDebit');
-    expect(mockedFindLedgerRows).not.toHaveBeenCalled();
+    expect(mockedSumByType).not.toHaveBeenCalled();
   });
 
   it('uses the same list filters for aggregation as for pagination', async () => {
@@ -82,7 +66,7 @@ describe('Transaction list totals (integration)', () => {
     const endExclusive = new Date('2026-11-01T00:00:00.000Z');
 
     mockedFindAll.mockResolvedValue({ items: [], total: 0 } as never);
-    mockedFindLedgerRows.mockResolvedValue([ledgerRow('DEBIT', 40)] as never);
+    mockedSumByType.mockResolvedValue({ totalDebit: 40, totalCredit: 0 });
 
     await TransactionService.getTransactions({
       userId: 'user-1',
@@ -104,12 +88,12 @@ describe('Transaction list totals (integration)', () => {
     expect(listParams.page).toBe(2);
 
     expect(mockedBuildListWhere).toHaveBeenCalledWith(listParams);
-    expect(mockedFindLedgerRows).toHaveBeenCalledWith({ userId: 'user-1', groupId: null });
+    expect(mockedSumByType).toHaveBeenCalledWith({ userId: 'user-1', groupId: null });
   });
 
   it('TransactionController.getAll uses admin ledger scope for user dossier', async () => {
     mockedFindAll.mockResolvedValue({ items: [], total: 0 } as never);
-    mockedFindLedgerRows.mockResolvedValue([] as never);
+    mockedSumByType.mockResolvedValue({ totalDebit: 0, totalCredit: 0 });
 
     const url =
       'http://localhost/api/admin/user/u1/transactions?includeTotals=true&page=1&pageSize=10';
@@ -130,11 +114,7 @@ describe('Transaction list totals (integration)', () => {
       items: [{ id: 'a', amount: 10, type: 'DEBIT' }],
       total: 3,
     } as never);
-    mockedFindLedgerRows.mockResolvedValue([
-      ledgerRow('DEBIT', 10),
-      ledgerRow('DEBIT', 20),
-      ledgerRow('CREDIT', 300),
-    ] as never);
+    mockedSumByType.mockResolvedValue({ totalDebit: 30, totalCredit: 300 });
 
     const url =
       'http://localhost/api/user/transactions?includeTotals=true&page=1&pageSize=1&startDay=2026-10-01&endDay=2026-10-31';

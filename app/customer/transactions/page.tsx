@@ -416,6 +416,10 @@ export default function TransactionsPage() {
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Synchronous guard: state updates land a render later, so a fast double tap would get past `submitting`.
+  const busyRef = useRef(false);
+  // One key per opened Add form; reused on retries so a slow save never creates a second copy.
+  const addRequestIdRef = useRef('');
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [paymentTypes, setPaymentTypes] = useState<PaymentTypeOption[]>([]);
   const [currencies, setCurrencies] = useState<CurrencyOption[]>([]);
@@ -585,6 +589,7 @@ export default function TransactionsPage() {
   }, []);
 
   const handleOpenAdd = () => {
+    addRequestIdRef.current = crypto.randomUUID();
     resetAdd(createAddFormDefaults('DEBIT'));
     setAddFile(null);
     setIsAddOpen(true);
@@ -699,18 +704,27 @@ export default function TransactionsPage() {
   };
 
   const handleDelete = async (id: string) => {
-    if (window.confirm('Delete this transaction?')) {
-      try {
-        await deleteTransaction(id);
-        browse.refresh();
+    if (busyRef.current || !window.confirm('Delete this transaction?')) return;
+    busyRef.current = true;
+    try {
+      await deleteTransaction(id);
+      addToast('Transaction deleted', 'success');
+    } catch (err: unknown) {
+      // Already gone (an earlier slow click went through): treat it as deleted.
+      if (axios.isAxiosError(err) && err.response?.status === 404) {
         addToast('Transaction deleted', 'success');
-      } catch {
-        addToast('Failed to delete transaction', 'error');
+      } else {
+        addToast(getClientApiErrorMessage(err, 'Failed to delete transaction'), 'error');
       }
+    } finally {
+      busyRef.current = false;
+      browse.refresh();
     }
   };
 
   const onSaveAdd = async (data: TransactionFormInput) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setSubmitting(true);
     try {
       await addTransaction({
@@ -726,7 +740,7 @@ export default function TransactionsPage() {
         depositType: data.type === 'CREDIT' ? (data.depositType as 'Cash' | 'Account') : undefined,
         isRecurring: data.isRecurring ?? false,
         recurringDay: data.isRecurring ? Number(data.recurringDay) : null,
-      }, addFile);
+      }, addFile, addRequestIdRef.current || undefined);
       addToast('Transaction added successfully!', 'success');
       browse.refresh();
       setIsAddOpen(false);
@@ -734,12 +748,14 @@ export default function TransactionsPage() {
     } catch (err: unknown) {
       addToast(getClientApiErrorMessage(err, 'Failed to add transaction.'), 'error');
     } finally {
+      busyRef.current = false;
       setSubmitting(false);
     }
   };
 
   const onSaveEdit = async (data: TransactionFormInput) => {
-    if (!editingTransaction) return;
+    if (!editingTransaction || busyRef.current) return;
+    busyRef.current = true;
     setSubmitting(true);
     try {
       const txnData: Partial<Transaction> = {
@@ -769,6 +785,7 @@ export default function TransactionsPage() {
     } catch (err: unknown) {
       addToast(getClientApiErrorMessage(err, 'Failed to update transaction.'), 'error');
     } finally {
+      busyRef.current = false;
       setSubmitting(false);
     }
   };
@@ -984,7 +1001,7 @@ export default function TransactionsPage() {
 
       {/* ---------------- ADD TRANSACTION MODAL ---------------- */}
       <Modal isOpen={isAddOpen} onClose={() => setIsAddOpen(false)} title="Add Transaction" subtitle="Record a new debit or credit entry" maxWidth="max-w-[45rem]">
-        <form onSubmit={handleSubmitAdd(onSaveAdd)} className="space-y-5">
+        <form onSubmit={(e) => handleSubmitAdd(onSaveAdd)(e)} className="space-y-5">
           <TypeSelector register={registerAdd} watch={watchAdd} error={errorsAdd.type} />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1111,7 +1128,7 @@ export default function TransactionsPage() {
 
       {/* ---------------- EDIT TRANSACTION MODAL ---------------- */}
       <Modal isOpen={isEditOpen} onClose={() => setIsEditOpen(false)} title={editingTransaction ? "Edit Transaction" : "Add Transaction"} subtitle="Update transaction details" maxWidth="max-w-[45rem]">
-        <form onSubmit={handleSubmitEdit(onSaveEdit, onEditValidationError)} className="space-y-5">
+        <form onSubmit={(e) => handleSubmitEdit(onSaveEdit, onEditValidationError)(e)} className="space-y-5">
           <TypeSelector register={registerEdit} watch={watchEdit} error={errorsEdit.type} />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

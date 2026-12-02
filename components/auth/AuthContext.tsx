@@ -3,7 +3,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import axios from 'axios';
-import { useAuthStore, UserState } from '@/store/authStore';
+import { useAuthStore } from '@/store/authStore';
 import { useToast } from '@/hooks/useToast';
 import { createClient } from '@/lib/supabase/client';
 import { isPublicAppPath } from '@/lib/auth/publicPaths';
@@ -46,7 +46,7 @@ function parseJwt(token: string) {
         .join('')
     );
     return JSON.parse(jsonPayload);
-  } catch (e) {
+  } catch {
     return null;
   }
 }
@@ -58,7 +58,7 @@ function isTokenExpired(token: string | null): boolean {
     const payload = parseJwt(token);
     if (!payload || !payload.exp) return false;
     return payload.exp < Date.now() / 1000;
-  } catch (e) {
+  } catch {
     return true;
   }
 }
@@ -70,6 +70,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { addToast } = useToast();
   const toastShownRef = useRef(false);
+
+  const forceLogout = () => {
+    clearAuth();
+    delete axios.defaults.headers.common['Authorization'];
+
+    // Redirect to the appropriate login based on current path
+    if (pathname.startsWith('/admin')) {
+      router.push('/admin/login');
+    } else {
+      router.push('/auth/login');
+    }
+
+    // De-duplicate toast warnings if triggered concurrently
+    if (!toastShownRef.current) {
+      toastShownRef.current = true;
+      addToast('Please Re-login', 'error');
+      // Reset ref after 2 seconds
+      setTimeout(() => {
+        toastShownRef.current = false;
+      }, 2000);
+    }
+  };
 
   // Hydrate customer profile (avatar, etc.) when session restores from storage
   useEffect(() => {
@@ -106,6 +128,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
+  // Re-fetch only when the session identity changes, not on every user-object update.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, user?.email, user?.role, updateUser]);
 
   // Set dynamic request interceptor and handle hydration load
@@ -121,7 +145,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       (error) => Promise.reject(error)
     );
 
-    setIsLoading(false);
+    // Deferred a tick so the state update doesn't run synchronously inside the effect.
+    void Promise.resolve().then(() => setIsLoading(false));
 
     return () => {
       axios.interceptors.request.eject(interceptor);
@@ -170,6 +195,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const interval = setInterval(checkTokenExpiration, 10000);
     return () => clearInterval(interval);
+  // forceLogout is recreated each render; re-running this on every render would reset the timer.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, isLoading]);
 
   // Global Axios Interceptor for 401 and 404 unauthorized sessions
@@ -180,7 +207,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (error.response) {
           const status = error.response.status;
           const url = error.config?.url || '';
-          const isAuthOrProfileUrl = url.includes('/auth/') || url.includes('/profile') || url.includes('/user');
+          // A 404 only means "account gone" on auth/profile calls. Other 404s (e.g. deleting a row that a
+          // slow first click already deleted) must not sign the user out.
+          const isAuthOrProfileUrl = url.includes('/auth/') || url.includes('/profile');
           
           if (status === 401 || (status === 404 && isAuthOrProfileUrl)) {
             forceLogout();
@@ -193,29 +222,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       axios.interceptors.response.eject(interceptor);
     };
+  // forceLogout is recreated each render; the interceptor only needs re-registering per token.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
-
-  const forceLogout = () => {
-    clearAuth();
-    delete axios.defaults.headers.common['Authorization'];
-
-    // Redirect to the appropriate login based on current path
-    if (pathname.startsWith('/admin')) {
-      router.push('/admin/login');
-    } else {
-      router.push('/auth/login');
-    }
-
-    // De-duplicate toast warnings if triggered concurrently
-    if (!toastShownRef.current) {
-      toastShownRef.current = true;
-      addToast('Please Re-login', 'error');
-      // Reset ref after 2 seconds
-      setTimeout(() => {
-        toastShownRef.current = false;
-      }, 2000);
-    }
-  };
 
   const login = async (email: string, password: string, isAdmin = false): Promise<{ success: boolean; error?: string; pendingVerification?: boolean; forcePasswordReset?: boolean }> => {
     if (!password || password.length <= 6) {
@@ -272,8 +281,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         return { success: true };
       }
-    } catch (err: any) {
-      const errorMsg = err.response?.data?.error || err.message || 'Login failed';
+    } catch (err: unknown) {
+      const apiError = axios.isAxiosError(err) ? err.response?.data?.error : undefined;
+      const errorMsg: string =
+        (typeof apiError === 'string' && apiError) || (err instanceof Error && err.message) || 'Login failed';
       if (errorMsg.toLowerCase().includes('pending verification') || errorMsg.toLowerCase().includes('otp')) {
         localStorage.setItem('nexpo_pending_email', email);
         return { success: false, error: errorMsg, pendingVerification: true };
